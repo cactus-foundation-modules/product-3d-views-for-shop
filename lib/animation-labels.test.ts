@@ -35,6 +35,15 @@ describe('the click-to-open wording', () => {
   it('offers the opposite of where the part is heading on hover', () => {
     expect(hoverLabel(false)).toBe('Open')
     expect(hoverLabel(true)).toBe('Close')
+    expect(hoverLabel(false, 'DoorOpen')).toBe('Open')
+  })
+
+  it('gives a light switch its own words', () => {
+    expect(hoverLabel(false, 'LightOff')).toBe('Turn off')
+    expect(hoverLabel(true, 'LightOff')).toBe('Turn on')
+    expect(hoverLabel(false, 'LightOn')).toBe('Turn on')
+    expect(partLabel({ name: 'LightOff', drawer: null }, 0, false)).toBe('Turn the light off')
+    expect(partLabel({ name: 'LightOff', drawer: null }, 0, true)).toBe('Turn the light on')
   })
 
   it('names marked drawers by position, top first', () => {

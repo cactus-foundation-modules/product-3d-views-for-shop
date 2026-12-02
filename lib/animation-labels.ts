@@ -10,12 +10,19 @@
 // two lines that describe it. Which entry applies is decided BY THE MODEL, because
 // the clip name travels inside the GLB - so a desk with a rising column needs a file
 // with a clip called `ColumnUp` and a line in this table, not a release.
-const WORDING: Record<string, { open: string; close: string }> = {
+// `hover` is the short pair for the tag beside the cursor, for a part where the
+// generic "Open" / "Close" would be the wrong word (a light switch is turned off,
+// not opened). Absent, the tag says "Open" / "Close" as it always has.
+const WORDING: Record<string, { open: string; close: string; hover?: { open: string; close: string } }> = {
   // The obvious first one: a cupboard, a wardrobe, a sideboard. Any file whose clip
   // is called DoorsOpen gets this, whoever authored it and whatever it is on.
   doorsopen: { open: 'Open the doors', close: 'Close the doors' },
   // A single hinged door - a phone booth's, say - opened by its handle.
   dooropen: { open: 'Open the door', close: 'Close the door' },
+  // A light that starts lit and is clicked off (LightOff), or starts dark and is
+  // clicked on (LightOn) - the clip swaps a lit panel for an unlit one.
+  lightoff: { open: 'Turn the light off', close: 'Turn the light on', hover: { open: 'Turn off', close: 'Turn on' } },
+  lighton: { open: 'Turn the light on', close: 'Turn the light off', hover: { open: 'Turn on', close: 'Turn off' } },
   // A pair of doors that open on their own, each by clicking its handle: one clip a
   // leaf, so each gets its own button. Left and right are the shopper's, facing it.
   leftdooropen: { open: 'Open the left door', close: 'Close the left door' },
@@ -62,8 +69,11 @@ const HOVER = { open: 'Open', close: 'Close' }
  * The hover tag beside the cursor over a click-to-open part.
  *
  * @param open where that part's clip is heading: true while open or opening
+ * @param clipName the part's clip, for a part with words of its own (a light switch)
  */
-export function hoverLabel(open: boolean): string {
+export function hoverLabel(open: boolean, clipName?: string): string {
+  const hover = clipName ? WORDING[key(clipName)]?.hover : undefined
+  if (hover) return open ? hover.close : hover.open
   return open ? HOVER.close : HOVER.open
 }
 

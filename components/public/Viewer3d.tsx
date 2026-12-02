@@ -1148,8 +1148,17 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             for (let n: Object3D | null = o; n; n = n.parent) if (!n.visible) return false
             return true
           }
+          // Glass does not stop a click: a part behind a see-through pane (the light
+          // inside a phone booth, seen through its door) is still the thing being
+          // pointed at. See-through means a blended material or one that transmits
+          // light (frosted glass); everything else occludes as before.
+          const seeThrough = (o: Object3D): boolean => {
+            const mats = (o as Object3D & { material?: unknown }).material
+            const list = (Array.isArray(mats) ? mats : [mats]) as Array<{ transparent?: boolean; transmission?: number; opacity?: number } | undefined>
+            return list.length > 0 && list.every((m) => !!m && (m.transmission ?? 0) > 0.01 || (!!m && m.transparent === true && (m.opacity ?? 1) < 0.99))
+          }
           const firstShownHit = (roots: Object3D[]): Object3D | null => {
-            for (const hit of raycaster.intersectObjects(roots, true)) if (isShown(hit.object)) return hit.object
+            for (const hit of raycaster.intersectObjects(roots, true)) if (isShown(hit.object) && !seeThrough(hit.object)) return hit.object
             return null
           }
           const partUnder = (e: PointerEvent): string | null => {
@@ -1169,7 +1178,7 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             const tag = hoverTagRef.current
             const rect = host!.getBoundingClientRect()
             if (!tag) return
-            tag.textContent = hoverLabel(partSet.isOpen(clip))
+            tag.textContent = hoverLabel(partSet.isOpen(clip), clip)
             tag.style.transform = `translate(${Math.round(e.clientX - rect.left + 14)}px, ${Math.round(e.clientY - rect.top + 16)}px)`
             tag.hidden = false
           }
@@ -1183,7 +1192,7 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             setPartsOpen(Object.fromEntries(partSet.clips.map((c) => [c.name, partSet.isOpen(c.name)])))
             // Flips under a still mouse straight away, rather than on its next move.
             const tag = hoverTagRef.current
-            if (tag && hoverClip !== null) tag.textContent = hoverLabel(partSet.isOpen(hoverClip))
+            if (tag && hoverClip !== null) tag.textContent = hoverLabel(partSet.isOpen(hoverClip), hoverClip)
             invalidate()
           }
 
