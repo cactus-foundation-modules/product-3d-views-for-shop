@@ -64,3 +64,10 @@ describe('the click-to-open wording', () => {
     expect(partLabel({ name: 'RightCupboardLeftDoorOpen', drawer: null }, 0, true)).toBe('Close the left door of the right cupboard')
   })
 })
+
+describe('single door clip', () => {
+  it('words a lone DoorOpen clip as one door', () => {
+    expect(animationLabel('DoorOpen', false)).toBe('Open the door')
+    expect(animationLabel('door_open', true)).toBe('Close the door')
+  })
+})

@@ -14,6 +14,8 @@ const WORDING: Record<string, { open: string; close: string }> = {
   // The obvious first one: a cupboard, a wardrobe, a sideboard. Any file whose clip
   // is called DoorsOpen gets this, whoever authored it and whatever it is on.
   doorsopen: { open: 'Open the doors', close: 'Close the doors' },
+  // A single hinged door - a phone booth's, say - opened by its handle.
+  dooropen: { open: 'Open the door', close: 'Close the door' },
   // A pair of doors that open on their own, each by clicking its handle: one clip a
   // leaf, so each gets its own button. Left and right are the shopper's, facing it.
   leftdooropen: { open: 'Open the left door', close: 'Close the left door' },

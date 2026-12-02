@@ -554,6 +554,31 @@ describe('composeFabricBundle', () => {
     expect(bundle?.slots).toEqual([])
   })
 
+  it('names a part whose chosen value has no picture or colour, for the page to paint', () => {
+    // The "any other colour" choice of a paint option: the colour is typed in on the
+    // page, so the resolver can only say which part and which option it belongs to.
+    const bundle = composeFabricBundle(
+      config({ slots: [slot({ materialName: 'Exterior', colourOptionId: OPT_SEAT_COLOUR })] }),
+      MODEL_WITH_OBJ,
+      100,
+      selected({ optionId: OPT_SEAT_COLOUR, valueId: VAL_CRAB, swatch: null, label: 'Custom RAL Colour' }),
+      [],
+    )
+    expect(bundle?.slots).toEqual([])
+    expect(bundle?.customColourSlots).toEqual([{ materialName: 'Exterior', optionId: OPT_SEAT_COLOUR, gloss: 0 }])
+  })
+
+  it('leaves customColourSlots off a bundle that has none', () => {
+    const bundle = composeFabricBundle(
+      config({ slots: [slot({ materialName: 'Fabric seat', colourOptionId: OPT_SEAT_COLOUR })] }),
+      MODEL_WITH_OBJ,
+      100,
+      selected({ optionId: OPT_SEAT_COLOUR, valueId: VAL_CRAB, swatch: '#FF0000' }),
+      [],
+    )
+    expect(bundle && 'customColourSlots' in bundle).toBe(false)
+  })
+
   it('paints a hex-swatch colour value flat, with nothing to tile', () => {
     const bundle = composeFabricBundle(
       config({ slots: [slot({ materialName: 'Fabric seat', colourOptionId: OPT_SEAT_COLOUR, rotationDeg: 90 })] }),

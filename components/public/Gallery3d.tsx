@@ -10,7 +10,7 @@
 // exactly why they carry their own 'use client' boundary - see the contract note
 // in modules/shop/lib/gallery-media.ts.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { previewModelProductId, visibleItems } from '@/modules/product-3d-views-for-shop/lib/visible-items'
 import { asked, freshHold, mayLead, showing, type StageHold } from '@/modules/product-3d-views-for-shop/lib/stage-hold'
@@ -29,6 +29,7 @@ const Viewer3d = dynamic(
 )
 import { ViewerChromeStyle } from '@/modules/product-3d-views-for-shop/components/public/P3dChrome'
 import { fetchBundle } from '@/modules/product-3d-views-for-shop/lib/fabric-fetch'
+import { useCustomColours, withCustomColours } from '@/modules/product-3d-views-for-shop/lib/custom-colours'
 import { readGalleryPayload } from '@/modules/product-3d-views-for-shop/lib/pack/gallery-payload'
 import type { P3dItem, P3dPayload, FabricBundle } from '@/modules/product-3d-views-for-shop/lib/types'
 import type { P3dConfig } from '@/modules/product-3d-views-for-shop/lib/config'
@@ -347,15 +348,20 @@ function PaintedThumb3d({ payload, item, active, thumbClass, thumbOnClass, onPic
   thumbOnClass: string
   onPick: () => void
 }) {
-  const [slots, setSlots] = useState<FabricBundle['slots'] | null>(null)
+  const [bundle, setBundle] = useState<{ slots: FabricBundle['slots']; custom: FabricBundle['customColourSlots'] } | null>(null)
+  // A colour typed in on the page (a custom RAL code) paints its part here too, so
+  // the thumbnail matches the stage.
+  const customColours = useCustomColours(payload.parentProductId)
 
   useEffect(() => {
     let cancelled = false
     fetchBundle(payload.parentProductId, item.productId)
-      .then((bundle) => { if (!cancelled) setSlots(bundle?.slots ?? []) })
-      .catch(() => { if (!cancelled) setSlots([]) })
+      .then((b) => { if (!cancelled) setBundle({ slots: b?.slots ?? [], custom: b?.customColourSlots }) })
+      .catch(() => { if (!cancelled) setBundle({ slots: [], custom: undefined }) })
     return () => { cancelled = true }
   }, [payload.parentProductId, item.productId])
+
+  const slots = useMemo(() => (bundle ? withCustomColours(bundle.slots, bundle.custom, customColours) : null), [bundle, customColours])
 
   return (
     <Thumb3d
@@ -411,9 +417,14 @@ function PaintedStage({ payload, item, context, extraValueIds }: {
   const [resolved, setResolved] = useState<{
     tag: string
     slots: FabricBundle['slots']
+    custom: FabricBundle['customColourSlots']
     realCm: number | null
     scaleAxis: 'height' | 'width'
   } | null>(null)
+  // Colours the shopper types in on the page (a custom RAL code): painted onto the
+  // parts the resolver could only name - see lib/custom-colours.ts. A new code
+  // repaints in place, like any colour pick, with no fetch at all.
+  const customColours = useCustomColours(payload.parentProductId)
 
   useEffect(() => {
     let cancelled = false
@@ -425,11 +436,12 @@ function PaintedStage({ payload, item, context, extraValueIds }: {
         if (!cancelled) setResolved({
           tag: fetchTag,
           slots: bundle?.slots ?? [],
+          custom: bundle?.customColourSlots,
           realCm: bundle?.realCm ?? null,
           scaleAxis: bundle?.scaleAxis ?? 'height',
         })
       })
-      .catch(() => { if (!cancelled) setResolved({ tag: fetchTag, slots: [], realCm: null, scaleAxis: 'height' }) })
+      .catch(() => { if (!cancelled) setResolved({ tag: fetchTag, slots: [], custom: undefined, realCm: null, scaleAxis: 'height' }) })
     return () => { cancelled = true }
     // payload.parentProductId is page-static; the variation whose model this is,
     // the context and the companion values drive the fetch, and a cached bundle
@@ -439,11 +451,12 @@ function PaintedStage({ payload, item, context, extraValueIds }: {
   }, [payload.parentProductId, fetchTag])
 
   const pending = resolved?.tag !== fetchTag
+  const paintedSlots = useMemo(() => withCustomColours(resolved?.slots ?? [], resolved?.custom, customColours), [resolved, customColours])
   return (
     <Viewer3d
       item={item}
       settings={payload.settings}
-      fabric={{ slots: resolved?.slots ?? [], realCm: resolved?.realCm ?? null, scaleAxis: resolved?.scaleAxis ?? 'height' }}
+      fabric={{ slots: paintedSlots, realCm: resolved?.realCm ?? null, scaleAxis: resolved?.scaleAxis ?? 'height' }}
       fabricPending={pending}
     />
   )

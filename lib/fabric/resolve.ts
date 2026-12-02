@@ -275,6 +275,12 @@ export function composeFabricBundle(
   const declaredCm = parseSwatchCm(config.modelSizes?.[modelScaleKey(model.url)] ?? '')
   const realCm = declaredCm ?? (sizeLabelForScale ? parseSwatchCm(sizeLabelForScale) : null)
 
+  // Parts painted from an option whose chosen value has no picture or colour of
+  // its own - the "any other colour" choice of a paint option, whose actual colour
+  // the shopper types in on the page and which therefore cannot be known here. The
+  // page fills these in from the colour it announces (see customColourSlots on
+  // FabricBundle); left alone they stay unpainted, exactly as they did before.
+  const customColourSlots: NonNullable<FabricBundle['customColourSlots']> = []
   const slots = config.slots
     .map((slot) => {
       // A fixed colour is settled here and goes no further: there is no swatch to
@@ -305,7 +311,12 @@ export function composeFabricBundle(
       // direction to turn, so it settles here exactly as a hand-typed colour does.
       if (!isHttpUrl(swatch)) {
         const colour = parseHexColour(swatch)
-        if (!colour) return null
+        if (!colour) {
+          if (source.kind === 'option' && optionValue && !swatch.trim()) {
+            customColourSlots.push({ materialName: slot.materialName, optionId: source.id, gloss: detectGloss({ label: swatchLabel }) })
+          }
+          return null
+        }
         // A colour-dot value still carries its material in its NAME, so a leather
         // shown as a plain black dot shines like the leather it is. The dot has no
         // picture to read a filename off, so the label is the whole of the evidence.
@@ -361,7 +372,10 @@ export function composeFabricBundle(
   // browser by a second road: the public /fabric/<child> endpoint, which hands out
   // a model url to anyone who asks. Same treatment, same reasoning - the token is
   // stamped on the way out and the stored row keeps the plain url.
-  return { modelId: model.id, modelUrl: signAssetUrl(model.url), format: model.format, realCm, scaleAxis: config.scaleAxis, slots }
+  return {
+    modelId: model.id, modelUrl: signAssetUrl(model.url), format: model.format, realCm, scaleAxis: config.scaleAxis, slots,
+    ...(customColourSlots.length > 0 ? { customColourSlots } : {}),
+  }
 }
 
 /**

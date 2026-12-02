@@ -171,6 +171,14 @@ export type FabricBundle = {
     // weave at repeat 1 with nothing said about it - see measureFabricRepeat.
     autoScale: { realCm: number; scaleAxis: 'height' | 'width'; swatchCm: number } | null
   }>
+  // Parts whose colour the shopper types in on the page rather than picks from a
+  // value - a paint option's "any other colour" choice (a custom RAL code, say).
+  // The resolver cannot know that colour, so it names the part and the option, and
+  // the product page paints it from the colour shop-variations announces for that
+  // option (`customColours` on its 'cactus-shop-variant-selection' event). Absent
+  // when there are none; a consumer that does not read it simply leaves those
+  // parts unpainted, which is how they looked before it existed.
+  customColourSlots?: Array<{ materialName: string; optionId: string; gloss: number }>
 }
 
 // One row of the editor's list: a model, plus which product it belongs to.
