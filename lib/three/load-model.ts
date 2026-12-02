@@ -472,6 +472,7 @@ export async function loadModel(url: string, format: P3dFormat): Promise<Object3
   const { clone: cloneWithSkeleton } = await import('three/examples/jsm/utils/SkeletonUtils.js')
   const instance = cloneWithSkeleton(await entry)
   instance.traverse((child) => {
+    reattachSpotTarget(child)
     const mesh = child as Object3D & { material?: Material | Material[] }
     if (!mesh.material) return
     mesh.material = Array.isArray(mesh.material)
@@ -479,6 +480,24 @@ export async function loadModel(url: string, format: P3dFormat): Promise<Object3
       : mesh.material.clone()
   })
   return instance
+}
+
+/**
+ * Re-hang a cloned spotlight's aim point on the light itself. A file's own lights
+ * (glTF KHR_lights_punctual, which GLTFLoader turns into SpotLights) aim at a
+ * `target` the loader parks as the light's child at (0, 0, -1). SpotLight.copy -
+ * which every clone runs - replaces `target` with a DETACHED clone that is in no
+ * scene graph, so its world matrix is frozen wherever the cached master had it,
+ * while the light itself moves with the framed, scaled model. The light then aims
+ * at a stale point: a booth's downlight ended up pointing up into the ceiling a
+ * centimetre above it and painted a white disc there. Adding the target back as
+ * the light's child makes it follow the light again; its local (0, 0, -1) is
+ * already right. Exported for its test.
+ */
+export function reattachSpotTarget(node: Object3D): void {
+  const spot = node as Object3D & { isSpotLight?: boolean; target?: Object3D }
+  if (!spot.isSpotLight || !spot.target || spot.target.parent) return
+  spot.add(spot.target)
 }
 
 /**
