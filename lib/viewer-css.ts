@@ -12,6 +12,14 @@ export const viewerChromeCss = `
   font-size:9px;font-weight:700;letter-spacing:.03em;line-height:1;padding:2px 4px;border-radius:4px;
   background:var(--color-fg);color:var(--color-bg);opacity:.9}
 .p3d-stage-wrap{width:100%;height:100%}
+/* A model that would not load: the thumbnail stays in the strip, dimmed and labelled,
+   and cannot be picked. The label sits on the page background colour rather than over
+   the faded canvas, so it reads in both themes. */
+.p3d-thumb-off{cursor:not-allowed}
+.p3d-thumb-off .p3d-thumb-canvas,.p3d-thumb-off .p3d-pill{opacity:.35}
+.p3d-thumb-off-label{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;pointer-events:none;
+  font-size:9px;font-weight:700;line-height:1;padding:3px 4px;border-radius:4px;white-space:nowrap;
+  background:var(--color-bg);color:var(--color-fg);border:1px solid var(--color-border)}
 .p3d-stage-slot{width:100%;height:100%}
 /* The stage's travelling parent (Viewer3d moves this element between the gallery slot
    and the full-screen backdrop rather than re-rendering the stage into either, so the

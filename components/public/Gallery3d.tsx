@@ -18,6 +18,7 @@ import { useModelContext } from '@/modules/product-3d-views-for-shop/lib/use-mod
 import { loadModel } from '@/modules/product-3d-views-for-shop/lib/three/load-model'
 import { preloadProductAssets } from '@/modules/product-3d-views-for-shop/lib/preload'
 import { mountThumb } from '@/modules/product-3d-views-for-shop/lib/three/thumb-stage'
+import { markModelFailed, markModelLoaded, useModelFailures } from '@/modules/product-3d-views-for-shop/lib/model-failures'
 // Loaded on demand, for the same reason the card overlay loads it on demand: a
 // static import is a bundler edge, so Viewer3d's own 180 KB came down with the
 // product page whether or not the shopper ever opened a model. The thumbnail
@@ -43,16 +44,30 @@ import type { ShopGalleryExtraStageProps, ShopGalleryExtraThumbsProps } from '@/
 
 const Style = ViewerChromeStyle
 
+// The file the stage actually draws for a strip item: the item's own, or - when the
+// page has announced an add-on combination - that combination's file for the same
+// product, if there is one. The stage uses this to pick what to build, and the strip
+// uses it to know whether what it is offering will load: a thumbnail is only as good
+// as the model the stage would put up for it.
+function stageItemFor(all: P3dItem[], picked: P3dItem, signature: string): P3dItem {
+  if (!signature) return picked
+  return all.find((i) => i.productId === picked.productId && (i.context ?? '') === signature) ?? picked
+}
+
 // One auto-rotating thumbnail. The canvas is plain 2D and is painted by the
 // shared renderer (lib/three/thumb-stage.ts) - see there for why every thumbnail
 // on the page draws through a single WebGL context rather than one each.
-function Thumb3d({ item, settings, fabric, active, thumbClass, thumbOnClass, onPick }: {
+function Thumb3d({ item, settings, fabric, active, unavailable = false, thumbClass, thumbOnClass, onPick }: {
   item: P3dItem
   settings: P3dConfig
   // Undefined while a painted item's slots are still being fetched (the thumbnail
   // mounts unpainted rather than waiting), null for an item nothing paints.
   fabric?: FabricBundle['slots'] | null
   active: boolean
+  // The model this thumbnail opens would not load. It stays in the strip, marked,
+  // so the shopper can see there is a 3D view and that it is not working right now,
+  // rather than a thumbnail silently vanishing - but it cannot be picked.
+  unavailable?: boolean
   thumbClass: string
   thumbOnClass: string
   onPick: () => void
@@ -83,6 +98,9 @@ function Thumb3d({ item, settings, fabric, active, thumbClass, thumbOnClass, onP
 
     loadModel(item.url, item.format)
       .then(async (model) => {
+        // Said even when this thumbnail has since gone: the file loading is a fact
+        // about the file, and the strip wants to know it (lib/model-failures.ts).
+        markModelLoaded(item.url)
         if (cancelled) return
         teardown = await mountThumb(canvas, model, settings, fabric ?? [])
         if (!teardown) setFailed(true)
@@ -90,7 +108,10 @@ function Thumb3d({ item, settings, fabric, active, thumbClass, thumbOnClass, onP
         // straight back down, or a model outlives the thumbnail that asked for it.
         if (cancelled) { teardown?.(); teardown = null }
       })
-      .catch(() => { if (!cancelled) setFailed(true) })
+      .catch(() => {
+        markModelFailed(item.url)
+        if (!cancelled) setFailed(true)
+      })
 
     return () => { cancelled = true; teardown?.() }
     // settings is page-static (server-resolved, never changes without a reload
@@ -105,17 +126,22 @@ function Thumb3d({ item, settings, fabric, active, thumbClass, thumbOnClass, onP
   return (
     <button
       type="button"
-      onClick={onPick}
-      className={`${active ? thumbOnClass : thumbClass} p3d-thumb`}
-      aria-label={`Show the ${item.label} of this product`}
-      aria-pressed={active}
+      onClick={unavailable ? undefined : onPick}
+      // Truly disabled rather than aria-disabled: there is nothing behind it to
+      // reach, so it has no business taking a tab stop either.
+      disabled={unavailable}
+      className={`${active && !unavailable ? thumbOnClass : thumbClass} p3d-thumb${unavailable ? ' p3d-thumb-off' : ''}`}
+      aria-label={unavailable ? `The ${item.label} of this product is unavailable` : `Show the ${item.label} of this product`}
+      aria-pressed={active && !unavailable}
     >
       <canvas ref={canvasRef} className="p3d-thumb-canvas" aria-hidden="true" />
       {/* The pill is what tells a shopper this thumbnail is not another photo.
-          It stays put even when the model could not be drawn - the thumbnail is
-          still the way into the viewer, which may yet work on a retry. */}
+          It stays put when only the small preview could not be drawn - the model
+          itself may still load on the stage. A model that will not load at all
+          is the `unavailable` case below, which covers the thumbnail outright. */}
       <span className="p3d-pill">3D</span>
-      {failed && <span className="sr-only">3D preview unavailable</span>}
+      {unavailable && <span className="p3d-thumb-off-label" aria-hidden="true">Unavailable</span>}
+      {failed && !unavailable && <span className="sr-only">3D preview unavailable</span>}
     </button>
   )
 }
@@ -159,11 +185,20 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
   // mid-reconfigure gap keeps showing the model they had settled on.
   const items = visibleItems(data, effectiveProductId, featuredProductIds)
 
+  // Which files have refused to load, and the add-on combination in force, so each
+  // thumbnail can be judged by the file the stage would actually draw for it.
+  const isFailed = useModelFailures()
+  const { signature } = useModelContext(raw.parentProductId)
+  const unavailable = (item: P3dItem): boolean => isFailed(stageItemFor(raw.items, item, signature).url)
+
   // Who the stage belongs to - us, or the shopper who has clicked a photograph.
   // The rule lives in lib/stage-hold.ts; all this holds is where it has got to.
   // Every pick the module makes goes through `ask` so the hold sees it, and the
   // effect below feeds it what the host ended up showing.
   const hold = useRef<StageHold>(freshHold)
+  // Set when the module handed the stage back because its model would not load;
+  // see the failure effect below.
+  const fellBack = useRef(false)
   const ask = useCallback((key: string | null) => {
     hold.current = asked(hold.current, key)
     onPick(key)
@@ -174,7 +209,22 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
   // the question the handover it turned on is several renders back.
   useEffect(() => {
     hold.current = showing(hold.current, activeKey)
+    if (activeKey !== null) fellBack.current = false
   }, [activeKey])
+
+  // The model on the stage would not load. Hand the stage back to the product's
+  // photograph rather than leaving a shopper staring at an apology, and remember
+  // we did, so the next variation change can bring the 3D view back - but only
+  // once its model has actually loaded (see the lead effect below). Asked through
+  // `ask` like every other handover of ours, so the hold reads it as the module's
+  // doing and not as the shopper turning their back on the model.
+  const activeItem = activeKey === null ? undefined : items.find((i) => i.key === activeKey)
+  const activeFailed = activeItem ? unavailable(activeItem) : false
+  useEffect(() => {
+    if (!activeFailed) return
+    fellBack.current = true
+    ask(null)
+  }, [activeFailed, ask])
 
   // The shopper had a model on the stage and then changed variation to one that
   // does not offer it. Hand the stage back rather than leaving it showing a model
@@ -195,7 +245,7 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
     if (ledWithModel.current) return
     ledWithModel.current = true
     const first = items[0]
-    if (activeKey === null && first) ask(first.key)
+    if (activeKey === null && first && !unavailable(first)) ask(first.key)
     // Read once on mount - the opening view is a one-shot decision, so items,
     // activeKey and ask are deliberately not dependencies here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -215,12 +265,31 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
   //
   // The part-made stand-in leads the same way, so picking a finish swings the
   // stage round to that finish's model without waiting on the last option.
+  //
+  // After a model failed and the stage fell back to a photograph, the new model is
+  // loaded FIRST and the stage only swings back to 3D once it has - so a second
+  // broken file leaves the shopper on the photograph they are already looking at,
+  // rather than flashing a loading stage and an apology over it. A file already
+  // known to be broken is not tried at all.
   const leadProductId = activeProductId ?? previewProductId
   useEffect(() => {
     if (leadProductId === null) return
     if (!mayLead(hold.current)) return
     const own = items.find((i) => i.productId === leadProductId)
-    if (own && activeKey !== own.key) ask(own.key)
+    if (!own || activeKey === own.key || unavailable(own)) return
+    if (!fellBack.current) { ask(own.key); return }
+    const target = stageItemFor(raw.items, own, signature)
+    let cancelled = false
+    loadModel(target.url, target.format)
+      .then(() => {
+        // The clone is not wanted - this was only ever "does it load" - and is left
+        // for the garbage collector: it was never drawn, so it holds nothing on the
+        // GPU, and disposing it would free geometry the cached master shares.
+        markModelLoaded(target.url)
+        if (!cancelled && mayLead(hold.current)) ask(own.key)
+      })
+      .catch(() => markModelFailed(target.url))
+    return () => { cancelled = true }
     // Keyed on the variation to lead with alone; items/activeKey/ask are read as
     // the source, not triggers, and watching them would re-lead on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -307,6 +376,7 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
             payload={data}
             item={item}
             active={item.key === activeKey}
+            unavailable={unavailable(item)}
             thumbClass={thumbClass}
             thumbOnClass={thumbOnClass}
             onPick={() => ask(item.key)}
@@ -317,6 +387,7 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
             item={item}
             settings={data.settings}
             active={item.key === activeKey}
+            unavailable={unavailable(item)}
             thumbClass={thumbClass}
             thumbOnClass={thumbOnClass}
             onPick={() => ask(item.key)}
@@ -340,10 +411,11 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
 // picked the option, the stage fetched, and the thumbnail asks a beat later)
 // and hands the slots to Thumb3d. Slots start null and the thumbnail mounts
 // unpainted until they land, same as the stage does.
-function PaintedThumb3d({ payload, item, active, thumbClass, thumbOnClass, onPick }: {
+function PaintedThumb3d({ payload, item, active, unavailable, thumbClass, thumbOnClass, onPick }: {
   payload: P3dPayload
   item: P3dItem
   active: boolean
+  unavailable: boolean
   thumbClass: string
   thumbOnClass: string
   onPick: () => void
@@ -369,6 +441,7 @@ function PaintedThumb3d({ payload, item, active, thumbClass, thumbOnClass, onPic
       settings={payload.settings}
       fabric={slots}
       active={active}
+      unavailable={unavailable}
       thumbClass={thumbClass}
       thumbOnClass={thumbOnClass}
       onPick={onPick}
@@ -482,9 +555,7 @@ export function Gallery3dStage({ payload, itemKey }: ShopGalleryExtraStageProps)
   // one exists, else the picked (base) file untouched. The strip only ever
   // offers base items, so `picked.context` is '' here and the swap is always
   // base -> tagged, never sideways.
-  const item = signature
-    ? data.items.find((i) => i.productId === picked.productId && (i.context ?? '') === signature) ?? picked
-    : picked
+  const item = stageItemFor(data.items, picked, signature)
 
   // Every model on a product configured for fabric is painted live, the product's
   // own generic view included. A model on a product with no fabric config shows as

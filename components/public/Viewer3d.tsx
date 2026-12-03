@@ -25,6 +25,7 @@ import { createClipSet, clipForHit, hasClickTargets, reachablePoses, type ClipIn
 import { animationLabel, hoverLabel, partLabel } from '@/modules/product-3d-views-for-shop/lib/animation-labels'
 import type { FabricBundle, P3dItem } from '@/modules/product-3d-views-for-shop/lib/types'
 import type { P3dConfig } from '@/modules/product-3d-views-for-shop/lib/config'
+import { markModelFailed, markModelLoaded } from '@/modules/product-3d-views-for-shop/lib/model-failures'
 
 type Status = 'loading' | 'ready' | 'failed'
 
@@ -1325,6 +1326,9 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
         }
         loop(lastFrameAt)
         setStatus('ready')
+        // Tells the strip this file is good, which un-greys its thumbnail if an
+        // earlier attempt at it failed (see lib/model-failures.ts).
+        markModelLoaded(item.url)
 
         // How an AR session borrows the renderer. WebXR drives its own frames and
         // owns renderer.xr, so the stage's requestAnimationFrame loop has to stop
@@ -1444,7 +1448,14 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
       }
     }
 
-    build().catch(() => { if (!cancelled) setStatus('failed') })
+    // A failure is reported beyond this viewer as well: on a product page the strip
+    // answers it by handing the stage back to the photograph and greying the
+    // model's thumbnail (see lib/model-failures.ts and Gallery3dThumbs).
+    build().catch(() => {
+      if (cancelled) return
+      setStatus('failed')
+      markModelFailed(item.url)
+    })
 
     return () => { cancelled = true; dispose?.() }
     // settings is resolved server-side and constant for the life of the page, so
