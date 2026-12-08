@@ -1,6 +1,7 @@
 'use client'
 
 import type { BufferGeometry, DirectionalLight, Material, Matrix4, Object3D, Scene, Texture, WebGLRenderer } from 'three'
+import { isWebglUnavailable, markWebglUnavailable } from '@/modules/product-3d-views-for-shop/lib/webgl-support'
 import type { P3dFormat } from '@/modules/product-3d-views-for-shop/lib/formats'
 import type { P3dConfig } from '@/modules/product-3d-views-for-shop/lib/config'
 
@@ -136,13 +137,34 @@ async function getKtx2Loader(probe?: WebGLRenderer): Promise<Ktx2Loader> {
       const loader = new KTX2Loader().setTranscoderPath(DECODER_PATH)
 
       // Alive for one synchronous question, and only when the caller had none to lend.
-      const own = probe ? null : new WebGLRenderer()
+      //
+      // A machine whose browser cannot make a WebGL context at all (a blocklisted
+      // driver, hardware acceleration off, a browser release whose graphics backend
+      // refuses the GPU) throws here. That answer does not change for the life of the
+      // page, so it is remembered: without that, every glTF the background preload
+      // parses asked again, and each refusal printed its own pair of WebGL errors to
+      // the console - a page of them for one product with a dozen variants. A viewer
+      // lending its own renderer is still allowed through, since if that renderer
+      // exists the machine evidently can make one after all.
+      if (!probe && isWebglUnavailable()) throw new Error('WebGL is unavailable on this device')
+      let own: WebGLRenderer | null = null
+      if (!probe) {
+        try {
+          own = new WebGLRenderer()
+        } catch (error) {
+          markWebglUnavailable()
+          throw error
+        }
+      }
       try {
         loader.detectSupport(probe ?? own!)
       } finally {
-        // Only ours to dispose. Disposing a viewer's renderer here would take its
-        // canvas down with it.
-        own?.dispose()
+        // Only ours to retire. Retiring a viewer's renderer here would take its
+        // canvas down with it. disposeRenderer, not plain dispose(): dispose() keeps
+        // the WebGL context alive until the collector gets round to the orphaned
+        // canvas, and a context leaked on every page load counts against the
+        // browser's live-context cap like any other.
+        if (own) disposeRenderer(own)
       }
       return loader
     })()
@@ -513,6 +535,10 @@ export function reattachSpotTarget(node: Object3D): void {
  * the rejection (see loadModel), so the real load retries and reports it then.
  */
 export async function prefetchModel(url: string, format: P3dFormat): Promise<void> {
+  // This browser cannot make a WebGL context (see lib/webgl-support.ts), so no model
+  // can be drawn on it. Warming the rest would download every variant's file
+  // for nothing. A viewer asking for a model directly still goes through loadModel.
+  if (isWebglUnavailable()) return
   try {
     let entry = cache.get(url)
     if (!entry) {
@@ -621,6 +647,8 @@ async function loadTexture(url: string): Promise<Texture> {
  * unpainted rather than surfacing an error the shopper never asked for.
  */
 export async function prefetchTexture(url: string): Promise<void> {
+  // Same reasoning as prefetchModel: a fabric texture is only ever painted onto a model.
+  if (isWebglUnavailable()) return
   try {
     await loadTexture(url)
   } catch {

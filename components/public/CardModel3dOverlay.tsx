@@ -38,6 +38,7 @@
 // which is why it carries its own 'use client' - see modules/shop/lib/card-media.ts.
 
 import { useEffect, useId, useMemo, useState } from 'react'
+import { useWebglUnavailable } from '@/modules/product-3d-views-for-shop/lib/webgl-support'
 import dynamic from 'next/dynamic'
 import { ViewerChromeStyle, CardChromeStyle } from '@/modules/product-3d-views-for-shop/components/public/P3dChrome'
 import { fetchBundle } from '@/modules/product-3d-views-for-shop/lib/fabric-fetch'
@@ -111,6 +112,9 @@ export function CardModel3dOverlay({ payload, activeSourceId }: CardOverlayProps
   // stale result (the shopper stepped on) is ignored on render.
   const [fabricState, setFabricState] = useState<{ sourceId: string; model: P3dCardModel | null } | null>(null)
   const instanceId = useId()
+  // No WebGL on this browser (see lib/webgl-support.ts): offer no 3D badge, and the
+  // card keeps its own picture, which is all this overlay ever sits on top of.
+  const noWebgl = useWebglUnavailable()
 
   // Only an OPEN viewer needs to hear that another has opened; a closed one has
   // nothing to give up. So the listener is only attached while open.
@@ -157,7 +161,7 @@ export function CardModel3dOverlay({ payload, activeSourceId }: CardOverlayProps
     return () => { cancelled = true }
   }, [needsFabricFetch, fabricChild, data])
 
-  if (!data?.fallback) return null
+  if (!data?.fallback || noWebgl) return null
 
   // The model to draw for the current slide. A non-fabric slide is instant. A fabric
   // slide shows its painted bundle once it lands; until then the previously shown

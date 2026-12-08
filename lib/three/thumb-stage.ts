@@ -1,6 +1,7 @@
 'use client'
 
 import type { Object3D, PerspectiveCamera, Scene, Texture, WebGLRenderer } from 'three'
+import { markWebglUnavailable } from '@/modules/product-3d-views-for-shop/lib/webgl-support'
 import { addLights, applyEnvironment, applyFabricPaint, applyMaxAnisotropy, disposeModel, disposeRenderer, frameModel, warmKtx2Support } from '@/modules/product-3d-views-for-shop/lib/three/load-model'
 import type { P3dConfig } from '@/modules/product-3d-views-for-shop/lib/config'
 import type { FabricBundle } from '@/modules/product-3d-views-for-shop/lib/types'
@@ -138,6 +139,7 @@ async function getRenderer(): Promise<WebGLRenderer | null> {
     return renderer
   } catch {
     rendererFailed = true
+    markWebglUnavailable()
     return null
   }
 }

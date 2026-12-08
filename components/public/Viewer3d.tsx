@@ -17,6 +17,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom'
 import type { Object3D, Texture, WebGLRenderer as ThreeRenderer } from 'three'
 import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { markWebglUnavailable } from '@/modules/product-3d-views-for-shop/lib/webgl-support'
 import { addLights, addShadowCatcher, applyFabricPaint, applyMaxAnisotropy, disposeModel, disposeRenderer, frameModel, loadModel, prefetchTexture, resetFabricPaint, warmKtx2Support } from '@/modules/product-3d-views-for-shop/lib/three/load-model'
 import { detectArSupport, bakeUsdzUrl, startWebXrAr, type ArKind } from '@/modules/product-3d-views-for-shop/lib/three/ar'
 import { nudgeStep } from '@/modules/product-3d-views-for-shop/lib/nudge'
@@ -469,9 +470,6 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
       const three = await import('three')
       const { Scene, PerspectiveCamera, WebGLRenderer, Color, AnimationMixer, Clock, Spherical, Vector3 } = three
       const { OrbitControls: Orbit } = await import('three/examples/jsm/controls/OrbitControls.js')
-      const model = await loadModel(item.url, item.format)
-      if (cancelled) return
-
       // One renderer per canvas, not one per model.
       //
       // This used to build a fresh WebGLRenderer on every model change, which is
@@ -489,14 +487,32 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
       // Reusing the renderer also means the studio environment (a PMREM render, and
       // not cheap) is generated once per canvas instead of once per option change.
       // The renderer is retired with its canvas instead - see the effect below.
+      //
+      // Stood up BEFORE the model is fetched, not after. A browser that cannot make a
+      // WebGL context at all throws here, and finding that out first means the shopper
+      // is handed straight back to the photographs instead of first downloading a
+      // model file that could never have been drawn. It also means this renderer, not
+      // a throwaway one, answers the KTX2 capability check the parse below asks.
       let renderer = rendererRef.current
       if (!renderer) {
-        renderer = new WebGLRenderer({ canvas: canvas!, alpha: true, antialias: settings.antialias, preserveDrawingBuffer: capturing })
+        try {
+          renderer = new WebGLRenderer({ canvas: canvas!, alpha: true, antialias: settings.antialias, preserveDrawingBuffer: capturing })
+        } catch (error) {
+          // No WebGL here at all (a blocklisted driver, WebGL2 switched off, hardware
+          // acceleration unavailable). Rethrown to the .catch that hands the stage back
+          // to the photographs; noted first so the preload stops fetching models too.
+          markWebglUnavailable()
+          throw error
+        }
         // Lend this context to the KTX2 transcoder's one-off capability check, so it does
         // not open a WebGL context of its own to ask a question this one can answer.
         warmKtx2Support(renderer)
         rendererRef.current = renderer
       }
+
+      const model = await loadModel(item.url, item.format)
+      if (cancelled) return
+
       // pixelRatioCap caps DOWNWARD (never above the device's own ratio);
       // superSampling then multiplies UP, letting the viewer render above screen
       // resolution and downsample. That is what tames the fabric-weave shimmer a

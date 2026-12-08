@@ -19,6 +19,7 @@ import { loadModel } from '@/modules/product-3d-views-for-shop/lib/three/load-mo
 import { preloadProductAssets } from '@/modules/product-3d-views-for-shop/lib/preload'
 import { mountThumb } from '@/modules/product-3d-views-for-shop/lib/three/thumb-stage'
 import { markModelFailed, markModelLoaded, useModelFailures } from '@/modules/product-3d-views-for-shop/lib/model-failures'
+import { isWebglUnavailable, useWebglUnavailable } from '@/modules/product-3d-views-for-shop/lib/webgl-support'
 // Loaded on demand, for the same reason the card overlay loads it on demand: a
 // static import is a bundler edge, so Viewer3d's own 180 KB came down with the
 // product page whether or not the shopper ever opened a model. The thumbnail
@@ -189,7 +190,11 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
   // thumbnail can be judged by the file the stage would actually draw for it.
   const isFailed = useModelFailures()
   const { signature } = useModelContext(raw.parentProductId)
-  const unavailable = (item: P3dItem): boolean => isFailed(stageItemFor(raw.items, item, signature).url)
+  // A browser that cannot draw ANY model (see lib/webgl-support.ts) gets no 3D
+  // thumbnails at all and a stage that stays on the photographs: an ordinary photo
+  // gallery, rather than a row of 3D offers that each go grey on contact.
+  const noWebgl = useWebglUnavailable()
+  const unavailable = (item: P3dItem): boolean => noWebgl || isFailed(stageItemFor(raw.items, item, signature).url)
 
   // Who the stage belongs to - us, or the shopper who has clicked a photograph.
   // The rule lives in lib/stage-hold.ts; all this holds is where it has got to.
@@ -245,7 +250,9 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
     if (ledWithModel.current) return
     ledWithModel.current = true
     const first = items[0]
-    if (activeKey === null && first && !unavailable(first)) ask(first.key)
+    // isWebglUnavailable() asked directly, not through `noWebgl`: this runs on the
+    // hydration pass, whose snapshot is the server's optimistic "3D works".
+    if (activeKey === null && first && !unavailable(first) && !isWebglUnavailable()) ask(first.key)
     // Read once on mount - the opening view is a one-shot decision, so items,
     // activeKey and ask are deliberately not dependencies here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -276,7 +283,7 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
     if (leadProductId === null) return
     if (!mayLead(hold.current)) return
     const own = items.find((i) => i.productId === leadProductId)
-    if (!own || activeKey === own.key || unavailable(own)) return
+    if (!own || activeKey === own.key || unavailable(own) || isWebglUnavailable()) return
     if (!fellBack.current) { ask(own.key); return }
     const target = stageItemFor(raw.items, own, signature)
     let cancelled = false
@@ -346,7 +353,7 @@ export function Gallery3dThumbs({ payload, activeProductId, featuredProductIds =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interested])
 
-  if (items.length === 0) return null
+  if (items.length === 0 || noWebgl) return null
 
   // Same rule the stage uses to decide painted vs plain (see Gallery3dStage): every
   // model on a product configured for fabric is live-coloured - and that has to
