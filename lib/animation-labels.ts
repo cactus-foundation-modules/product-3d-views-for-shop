@@ -34,10 +34,10 @@ const WORDING: Record<string, { open: string; close: string; hover?: { open: str
   rightcupboardleftdooropen: { open: 'Open the left door of the right cupboard', close: 'Close the left door of the right cupboard' },
   rightcupboardrightdooropen: { open: 'Open the right door of the right cupboard', close: 'Close the right door of the right cupboard' },
   // A pop-up power module that stands up by default and is clicked down flush with the
-  // top (3d-tools/dw-popup-click-clip.mjs on the Deskwell side writes the clip).
+  // top: the file carries a clip called PowerModuleDown, raised at rest.
   powermoduledown: { open: 'Lower the power module', close: 'Raise the power module', hover: { open: 'Lower', close: 'Raise' } },
   // A flip-top table whose top tips up to vertical for nesting and storage, clicked on
-  // the top itself (Deskwell's 3d-tools/dw-build-flip-top-table.mjs writes the clip).
+  // the top itself: the file carries a clip called TopFlip, flat at rest, folded at its end.
   topflip: { open: 'Fold the table top up', close: 'Fold the table top down', hover: { open: 'Fold up', close: 'Fold down' } },
 }
 
