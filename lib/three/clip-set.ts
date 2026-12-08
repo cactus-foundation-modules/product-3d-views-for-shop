@@ -17,6 +17,15 @@
 // markers survive the loader's cache clone untouched. Nothing here knows what a
 // drawer is, or which product this is.
 //
+// A target may also name a clip that has to have played first:
+//   { "p3dClip": "LeftLegFold", "p3dNeeds": "TableFlip" }
+// Pressing it plays the needed clip (if it is not already there), and starts its own
+// only once that one has landed; the needed clip goes back home on its own once every
+// clip that needs it is home again. A folding table is the case in point: either leg
+// turns the table over first, then folds, and the table only rights itself when both
+// legs are out again. A needed clip with no target of its own gets no button - it is
+// a step, not a part.
+//
 // three is passed in rather than imported, for the same chunk-size reason as the
 // toggle: everything 3D in this module is behind a dynamic import.
 
@@ -34,6 +43,10 @@ export type ClipInfo = {
    * file marks one with `extras.p3dDrawer`. Labelling only.
    */
   drawer: number | null
+  /** The clip this one needs to have played first (its target's `p3dNeeds`), or null. */
+  needs: string | null
+  /** Whether some other clip needs this one - a step that plays on its behalf, given no button of its own. */
+  support: boolean
 }
 
 export type ClipSet = {
@@ -65,6 +78,7 @@ export type ClipSet = {
 const CLIP_KEY = 'p3dClip'
 const GROUP_KEY = 'p3dGroup'
 const DRAWER_KEY = 'p3dDrawer'
+const NEEDS_KEY = 'p3dNeeds'
 
 type Marked = { userData: Record<string, unknown> }
 
@@ -122,15 +136,22 @@ function clipDrawerNumber(clip: AnimationClip, root: Object3D): number | null {
 /** Read what the file says about each of its clips. Pure, no mixer: split out so it can be tested and reasoned about alone. */
 export function describeClips(root: Object3D, clips: AnimationClip[]): { clips: ClipInfo[]; drawerCount: number } {
   const targets = new Map<string, string | null>()
+  const needs = new Map<string, string>()
   let drawerCount = 0
+  const names = new Set(clips.map((clip) => clip.name))
   root.traverse((node) => {
     const clip = clipMarker(node)
     if (clip && !targets.has(clip)) {
       const group = node.userData[GROUP_KEY]
       targets.set(clip, typeof group === 'string' && group !== '' ? group : null)
+      // Only a real clip, and never itself: a dangling or circular p3dNeeds is ignored
+      // rather than leaving a part that waits for ever.
+      const need = node.userData[NEEDS_KEY]
+      if (typeof need === 'string' && need !== '' && need !== clip && names.has(need)) needs.set(clip, need)
     }
     if (drawerNumber(node) !== null) drawerCount++
   })
+  const supports = new Set(needs.values())
   return {
     drawerCount,
     clips: clips.map((clip) => ({
@@ -138,6 +159,8 @@ export function describeClips(root: Object3D, clips: AnimationClip[]): { clips: 
       group: targets.get(clip.name) ?? null,
       clickable: targets.has(clip.name),
       drawer: clipDrawerNumber(clip, root),
+      needs: needs.get(clip.name) ?? null,
+      support: supports.has(clip.name),
     })),
   }
 }
@@ -199,6 +222,15 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
   const othersBusy = (group: string, except: string): boolean =>
     described.clips.some((c) => c.group === group && c.name !== except && busy(c.name))
 
+  // Clips pressed open that are waiting for the clip they need to land first.
+  const waiting = new Set<string>()
+  const needOf = (name: string): string | null => info.get(name)?.needs ?? null
+  // Landed at its open end: heading open and no longer travelling.
+  const landedOpen = (name: string): boolean => open.get(name) === true && actions.get(name)?.paused === true
+  // Whether anything that needs `support` is open, travelling or waiting for it.
+  const supportInUse = (support: string): boolean =>
+    described.clips.some((c) => c.needs === support && (busy(c.name) || waiting.has(c.name)))
+
   // Send one clip a given way. Travelling: unpause and point the timeScale. Instant:
   // park it at that end; the caller applies the pose with a zero-length mixer tick.
   const steer = (name: string, toOpen: boolean, instant: boolean): void => {
@@ -218,11 +250,39 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
   return {
     clips: described.clips,
     drawerCount: described.drawerCount,
-    isOpen: (name) => open.get(name) === true || isPending(name),
+    isOpen: (name) => open.get(name) === true || isPending(name) || waiting.has(name),
 
     press: (name, instant) => {
       if (!actions.has(name)) return false
       const group = info.get(name)?.group ?? null
+      const need = needOf(name)
+
+      if (need !== null && group === null) {
+        const next = !(open.get(name) === true || waiting.has(name))
+        if (instant) {
+          waiting.delete(name)
+          if (next) { steer(need, true, true); steer(name, true, true) } else {
+            steer(name, false, true)
+            if (!supportInUse(need)) steer(need, false, true)
+          }
+          mixer.update(0)
+          return next
+        }
+        if (next) {
+          if (landedOpen(need)) steer(name, true, false)
+          else {
+            if (open.get(need) !== true) steer(need, true, false)
+            waiting.add(name)
+          }
+        } else if (waiting.has(name)) {
+          // Never started: drop it, and send the step home if nothing else wants it.
+          waiting.delete(name)
+          if (!supportInUse(need)) steer(need, false, false)
+        } else {
+          steer(name, false, false)
+        }
+        return next
+      }
 
       if (group === null) {
         const next = !open.get(name)
@@ -272,10 +332,18 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
     update: (delta) => {
       // ONE mixer tick for every clip: ticking per clip would run the mixer once per
       // drawer per frame and send them all at several times their authored speed.
-      let moving = pending.size > 0
+      let moving = pending.size > 0 || waiting.size > 0
       for (const action of actions.values()) if (!action.paused) { moving = true; break }
       if (!moving) return false
       mixer.update(delta)
+      // A part whose step has landed starts now; a step nothing needs any more goes home.
+      for (const name of [...waiting]) {
+        const need = needOf(name)
+        if (need !== null && landedOpen(need)) { waiting.delete(name); steer(name, true, false) }
+      }
+      for (const c of described.clips) {
+        if (c.support && open.get(c.name) === true && !supportInUse(c.name)) steer(c.name, false, false)
+      }
       // Once the last sibling has landed, the queued clip starts. Checked after the
       // tick so a clip that reached time 0 this frame releases it this frame.
       for (const [group, queued] of [...pending]) {
@@ -289,6 +357,7 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
 
     sampleOpenPose: (name, measure) => {
       const savedPending = new Map(pending)
+      const savedWaiting = new Set(waiting)
       const wanted = new Set(typeof name === 'string' ? [name] : name)
       const saved = [...actions].map(([clip, action]) => ({ action, time: action.time, paused: action.paused, open: wanted.has(clip) }))
       for (const s of saved) {
@@ -309,6 +378,8 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
         for (const s of saved) s.action.paused = s.paused
         pending.clear()
         for (const [group, queued] of savedPending) pending.set(group, queued)
+        waiting.clear()
+        for (const name of savedWaiting) waiting.add(name)
       }
     },
   }

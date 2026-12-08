@@ -77,9 +77,9 @@ describe('reading the click-to-open markers', () => {
     const d = describeClips(c.root, c.clips)
     expect(d.drawerCount).toBe(3)
     expect(d.clips).toEqual([
-      { name: 'Drawer1Open', group: 'drawers', clickable: true, drawer: 1 },
-      { name: 'Drawer2Open', group: 'drawers', clickable: true, drawer: 2 },
-      { name: 'Drawer3Open', group: 'drawers', clickable: true, drawer: 3 },
+      { name: 'Drawer1Open', group: 'drawers', clickable: true, drawer: 1, needs: null, support: false },
+      { name: 'Drawer2Open', group: 'drawers', clickable: true, drawer: 2, needs: null, support: false },
+      { name: 'Drawer3Open', group: 'drawers', clickable: true, drawer: 3, needs: null, support: false },
     ])
   })
 })
@@ -373,7 +373,7 @@ describe('the click-to-open clip set', () => {
 })
 
 describe('the widest poses a shopper can reach', () => {
-  const clip = (name: string, group: string | null) => ({ name, group, clickable: true, drawer: null })
+  const clip = (name: string, group: string | null) => ({ name, group, clickable: true, drawer: null, needs: null, support: false })
 
   it('holds every ungrouped clip open together: both doors', () => {
     expect(reachablePoses([clip('LeftDoorOpen', null), clip('RightDoorOpen', null)])).toEqual([['LeftDoorOpen', 'RightDoorOpen']])
@@ -391,5 +391,115 @@ describe('the widest poses a shopper can reach', () => {
 
   it('has nothing to measure for a file with no clips', () => {
     expect(reachablePoses([])).toEqual([])
+  })
+})
+
+describe('parts that need another clip played first', () => {
+  const FLIP = 1.0
+  const FOLD = 0.6
+
+  /** A folding table: a turn-over step with no target, and two legs that need it. */
+  function table(): { root: Object3D; body: Object3D; legs: Object3D[]; clips: AnimationClip[] } {
+    const root = new Group()
+    const body = new Object3D()
+    body.name = 'Body'
+    root.add(body)
+    const legs: Object3D[] = []
+    const clips: AnimationClip[] = [new AnimationClip('TableFlip', FLIP, [new VectorKeyframeTrack('Body.position', [0, FLIP], [0, 0, 0, 0, 1, 0])])]
+    for (const side of ['Left', 'Right']) {
+      const leg = new Object3D()
+      leg.name = `${side}Leg`
+      leg.userData = { p3dClip: `${side}LegFold`, p3dNeeds: 'TableFlip' }
+      leg.add(new Mesh())
+      body.add(leg)
+      legs.push(leg)
+      clips.push(new AnimationClip(`${side}LegFold`, FOLD, [new VectorKeyframeTrack(`${side}Leg.position`, [0, FOLD], [0, 0, 0, 1, 0, 0])]))
+    }
+    return { root, body, legs, clips }
+  }
+  const setOf = (t: ReturnType<typeof table>): ClipSet =>
+    createClipSet({ mixer: new AnimationMixer(t.root), root: t.root, clips: t.clips, loopOnce: LoopOnce })
+  const step = (set: ClipSet, seconds: number): void => { for (let i = 0; i < Math.round(seconds * 60); i++) set.update(1 / 60) }
+
+  it('marks the needed clip as a support and the legs as needing it', () => {
+    const t = table()
+    const d = describeClips(t.root, t.clips)
+    expect(d.clips.find((c) => c.name === 'TableFlip')).toMatchObject({ clickable: false, support: true, needs: null })
+    expect(d.clips.find((c) => c.name === 'LeftLegFold')).toMatchObject({ clickable: true, support: false, needs: 'TableFlip' })
+  })
+
+  it('ignores a p3dNeeds naming no clip, or the clip itself', () => {
+    const t = table()
+    t.legs[0]!.userData = { p3dClip: 'LeftLegFold', p3dNeeds: 'Nope' }
+    t.legs[1]!.userData = { p3dClip: 'RightLegFold', p3dNeeds: 'RightLegFold' }
+    const d = describeClips(t.root, t.clips)
+    expect(d.clips.every((c) => c.needs === null && !c.support)).toBe(true)
+  })
+
+  it('turns the table over first, and only then folds the leg', () => {
+    const t = table()
+    const set = setOf(t)
+    expect(set.press('LeftLegFold', false)).toBe(true)
+    expect(set.isOpen('LeftLegFold')).toBe(true)
+    step(set, FLIP / 2)
+    expect(t.body.position.y).toBeGreaterThan(0.2)
+    expect(t.legs[0]!.position.x).toBe(0)
+    runToRest(set)
+    expect(t.body.position.y).toBeCloseTo(1)
+    expect(t.legs[0]!.position.x).toBeCloseTo(1)
+    expect(t.legs[1]!.position.x).toBe(0)
+  })
+
+  it('folds the second leg straight away, the table being over already', () => {
+    const t = table()
+    const set = setOf(t)
+    set.press('LeftLegFold', false)
+    runToRest(set)
+    set.press('RightLegFold', false)
+    step(set, FOLD / 2)
+    expect(t.legs[1]!.position.x).toBeGreaterThan(0.2)
+    runToRest(set)
+    expect(t.legs[1]!.position.x).toBeCloseTo(1)
+    expect(t.body.position.y).toBeCloseTo(1)
+  })
+
+  it('rights the table only once every leg is unfolded', () => {
+    const t = table()
+    const set = setOf(t)
+    set.press('LeftLegFold', false)
+    runToRest(set)
+    set.press('RightLegFold', false)
+    runToRest(set)
+    set.press('LeftLegFold', false)
+    runToRest(set)
+    expect(t.legs[0]!.position.x).toBeCloseTo(0)
+    expect(t.body.position.y).toBeCloseTo(1)
+    set.press('RightLegFold', false)
+    runToRest(set)
+    expect(t.legs[1]!.position.x).toBeCloseTo(0)
+    expect(t.body.position.y).toBeCloseTo(0)
+  })
+
+  it('sends the table back if the leg is pressed again before it ever started', () => {
+    const t = table()
+    const set = setOf(t)
+    set.press('LeftLegFold', false)
+    step(set, FLIP / 3)
+    expect(set.press('LeftLegFold', false)).toBe(false)
+    expect(set.isOpen('LeftLegFold')).toBe(false)
+    runToRest(set)
+    expect(t.body.position.y).toBeCloseTo(0)
+    expect(t.legs[0]!.position.x).toBe(0)
+  })
+
+  it('jumps straight to the end poses under reduced motion, both ways', () => {
+    const t = table()
+    const set = setOf(t)
+    set.press('LeftLegFold', true)
+    expect(t.body.position.y).toBeCloseTo(1)
+    expect(t.legs[0]!.position.x).toBeCloseTo(1)
+    set.press('LeftLegFold', true)
+    expect(t.legs[0]!.position.x).toBeCloseTo(0)
+    expect(t.body.position.y).toBeCloseTo(0)
   })
 })

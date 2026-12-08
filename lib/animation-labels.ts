@@ -40,6 +40,11 @@ const WORDING: Record<string, { open: string; close: string; hover?: { open: str
   // the top itself: the file carries a clip called TopFlip, flat at rest, folded at its end.
   // Worded as the owner of the first such table reads it: tipping the top to vertical is
   // folding it DOWN, and bringing it back flat is folding it up.
+  // A folding table's legs, each clicked on the leg itself. The file has the leg's
+  // target need a clip that turns the table over first (see clip-set.ts), so the
+  // label only has to talk about the leg. Left and right are the shopper's, at rest.
+  leftlegfold: { open: 'Fold the left leg', close: 'Unfold the left leg', hover: { open: 'Fold leg', close: 'Unfold leg' } },
+  rightlegfold: { open: 'Fold the right leg', close: 'Unfold the right leg', hover: { open: 'Fold leg', close: 'Unfold leg' } },
   topflip: { open: 'Fold the table top down', close: 'Fold the table top up', hover: { open: 'Fold down', close: 'Fold up' } },
 }
 

@@ -1837,11 +1837,13 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
           in which case these are its only control and stay on screen. */}
       {status === 'ready' && parts !== null && (
         <div
-          className={`p3d-parts${parts.clips.some((c) => !c.clickable) ? ' p3d-parts-shown' : ''}`}
+          className={`p3d-parts${parts.clips.some((c) => !c.clickable && !c.support) ? ' p3d-parts-shown' : ''}`}
           role="group"
           aria-label="Open and close parts of the model"
         >
-          {parts.clips.map((clip) => {
+          {/* A support clip (one a part needs played first - a table turning over before
+              a leg folds) is a step, not a part: it plays on the part's behalf. */}
+          {parts.clips.filter((clip) => !clip.support).map((clip) => {
             const isOpen = partsOpen[clip.name] === true
             return (
               <button
