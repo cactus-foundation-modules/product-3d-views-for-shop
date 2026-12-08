@@ -26,6 +26,13 @@
 // legs are out again. A needed clip with no target of its own gets no button - it is
 // a step, not a part.
 //
+// A step can also be SHARED OUT between the parts that need it, when their targets say
+//   { "p3dClip": "LeftLegFold", "p3dNeeds": "TableFlip", "p3dStaged": true }
+// With k of its n staged parts open, the step stands at k/n of its length rather than
+// at its end: the first leg tips the table onto its side, the second turns it right
+// over. Closing works backwards - a part goes home first, then the step falls back a
+// share. Each share should be eased in the file so the step comes to rest there.
+//
 // three is passed in rather than imported, for the same chunk-size reason as the
 // toggle: everything 3D in this module is behind a dynamic import.
 
@@ -47,6 +54,8 @@ export type ClipInfo = {
   needs: string | null
   /** Whether some other clip needs this one - a step that plays on its behalf, given no button of its own. */
   support: boolean
+  /** Whether this clip's step is shared out (its target's `p3dStaged`): the step goes one share per such part open. */
+  staged: boolean
 }
 
 export type ClipSet = {
@@ -79,6 +88,7 @@ const CLIP_KEY = 'p3dClip'
 const GROUP_KEY = 'p3dGroup'
 const DRAWER_KEY = 'p3dDrawer'
 const NEEDS_KEY = 'p3dNeeds'
+const STAGED_KEY = 'p3dStaged'
 
 type Marked = { userData: Record<string, unknown> }
 
@@ -137,6 +147,7 @@ function clipDrawerNumber(clip: AnimationClip, root: Object3D): number | null {
 export function describeClips(root: Object3D, clips: AnimationClip[]): { clips: ClipInfo[]; drawerCount: number } {
   const targets = new Map<string, string | null>()
   const needs = new Map<string, string>()
+  const staged = new Set<string>()
   let drawerCount = 0
   const names = new Set(clips.map((clip) => clip.name))
   root.traverse((node) => {
@@ -147,7 +158,10 @@ export function describeClips(root: Object3D, clips: AnimationClip[]): { clips: 
       // Only a real clip, and never itself: a dangling or circular p3dNeeds is ignored
       // rather than leaving a part that waits for ever.
       const need = node.userData[NEEDS_KEY]
-      if (typeof need === 'string' && need !== '' && need !== clip && names.has(need)) needs.set(clip, need)
+      if (typeof need === 'string' && need !== '' && need !== clip && names.has(need)) {
+        needs.set(clip, need)
+        if (node.userData[STAGED_KEY] === true) staged.add(clip)
+      }
     }
     if (drawerNumber(node) !== null) drawerCount++
   })
@@ -161,6 +175,7 @@ export function describeClips(root: Object3D, clips: AnimationClip[]): { clips: 
       drawer: clipDrawerNumber(clip, root),
       needs: needs.get(clip.name) ?? null,
       support: supports.has(clip.name),
+      staged: staged.has(clip.name),
     })),
   }
 }
@@ -225,11 +240,39 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
   // Clips pressed open that are waiting for the clip they need to land first.
   const waiting = new Set<string>()
   const needOf = (name: string): string | null => info.get(name)?.needs ?? null
-  // Landed at its open end: heading open and no longer travelling.
-  const landedOpen = (name: string): boolean => open.get(name) === true && actions.get(name)?.paused === true
-  // Whether anything that needs `support` is open, travelling or waiting for it.
-  const supportInUse = (support: string): boolean =>
-    described.clips.some((c) => c.needs === support && (busy(c.name) || waiting.has(c.name)))
+  // Where a step should stand: at its end while anything that needs it is open,
+  // travelling or waiting for it, at its start otherwise - or, shared out, one share
+  // of its length for each of its parts in that state.
+  const supportTarget = (support: string): number => {
+    const action = actions.get(support)
+    if (!action) return 0
+    const parts = described.clips.filter((c) => c.needs === support)
+    const inUse = parts.filter((c) => busy(c.name) || waiting.has(c.name)).length
+    const share = parts.some((c) => c.staged) ? inUse / parts.length : inUse > 0 ? 1 : 0
+    return share * action.getClip().duration
+  }
+  // Parked exactly where it should stand, and not at its start: a part may go now.
+  const supportReady = (support: string): boolean => {
+    const action = actions.get(support)
+    const target = supportTarget(support)
+    return !!action && target > 0 && action.paused && Math.abs(action.time - target) < 1e-6
+  }
+  // Send a step towards where it should stand, from wherever it is.
+  const steerSupport = (support: string, instant: boolean): void => {
+    const action = actions.get(support)
+    if (!action) return
+    const target = supportTarget(support)
+    open.set(support, target > 0)
+    if (instant) {
+      action.paused = true
+      action.time = target
+      return
+    }
+    if (action.paused && Math.abs(action.time - target) < 1e-6) return
+    action.enabled = true
+    action.paused = false
+    action.timeScale = action.time < target ? 1 : -1
+  }
 
   // Send one clip a given way. Travelling: unpause and point the timeScale. Instant:
   // park it at that end; the caller applies the pose with a zero-length mixer tick.
@@ -261,23 +304,19 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
         const next = !(open.get(name) === true || waiting.has(name))
         if (instant) {
           waiting.delete(name)
-          if (next) { steer(need, true, true); steer(name, true, true) } else {
-            steer(name, false, true)
-            if (!supportInUse(need)) steer(need, false, true)
-          }
+          steer(name, next, true)
+          steerSupport(need, true)
           mixer.update(0)
           return next
         }
         if (next) {
-          if (landedOpen(need)) steer(name, true, false)
-          else {
-            if (open.get(need) !== true) steer(need, true, false)
-            waiting.add(name)
-          }
+          waiting.add(name)
+          steerSupport(need, false)
+          if (supportReady(need)) { waiting.delete(name); steer(name, true, false) }
         } else if (waiting.has(name)) {
-          // Never started: drop it, and send the step home if nothing else wants it.
+          // Never started: drop it, and send the step back if nothing else wants it there.
           waiting.delete(name)
-          if (!supportInUse(need)) steer(need, false, false)
+          steerSupport(need, false)
         } else {
           steer(name, false, false)
         }
@@ -336,13 +375,27 @@ export function createClipSet({ mixer, root, clips, loopOnce }: ClipSetDeps): Cl
       for (const action of actions.values()) if (!action.paused) { moving = true; break }
       if (!moving) return false
       mixer.update(delta)
-      // A part whose step has landed starts now; a step nothing needs any more goes home.
+      // A step that has reached (or run past) where it should stand stops there - a
+      // shared-out step stops part-way, which LoopOnce alone never does. Then every
+      // step is pointed at where it should now stand, which falls back a share once
+      // a part has landed home.
+      let parked = false
+      for (const c of described.clips) {
+        if (!c.support) continue
+        const action = actions.get(c.name)!
+        const target = supportTarget(c.name)
+        if (!action.paused && (action.timeScale > 0 ? action.time >= target : action.time <= target)) {
+          action.time = target
+          action.paused = true
+          parked = true
+        }
+        steerSupport(c.name, false)
+      }
+      if (parked) mixer.update(0)
+      // A part whose step is in place starts now.
       for (const name of [...waiting]) {
         const need = needOf(name)
-        if (need !== null && landedOpen(need)) { waiting.delete(name); steer(name, true, false) }
-      }
-      for (const c of described.clips) {
-        if (c.support && open.get(c.name) === true && !supportInUse(c.name)) steer(c.name, false, false)
+        if (need !== null && supportReady(need)) { waiting.delete(name); steer(name, true, false) }
       }
       // Once the last sibling has landed, the queued clip starts. Checked after the
       // tick so a clip that reached time 0 this frame releases it this frame.

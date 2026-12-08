@@ -77,9 +77,9 @@ describe('reading the click-to-open markers', () => {
     const d = describeClips(c.root, c.clips)
     expect(d.drawerCount).toBe(3)
     expect(d.clips).toEqual([
-      { name: 'Drawer1Open', group: 'drawers', clickable: true, drawer: 1, needs: null, support: false },
-      { name: 'Drawer2Open', group: 'drawers', clickable: true, drawer: 2, needs: null, support: false },
-      { name: 'Drawer3Open', group: 'drawers', clickable: true, drawer: 3, needs: null, support: false },
+      { name: 'Drawer1Open', group: 'drawers', clickable: true, drawer: 1, needs: null, support: false, staged: false },
+      { name: 'Drawer2Open', group: 'drawers', clickable: true, drawer: 2, needs: null, support: false, staged: false },
+      { name: 'Drawer3Open', group: 'drawers', clickable: true, drawer: 3, needs: null, support: false, staged: false },
     ])
   })
 })
@@ -373,7 +373,7 @@ describe('the click-to-open clip set', () => {
 })
 
 describe('the widest poses a shopper can reach', () => {
-  const clip = (name: string, group: string | null) => ({ name, group, clickable: true, drawer: null, needs: null, support: false })
+  const clip = (name: string, group: string | null) => ({ name, group, clickable: true, drawer: null, needs: null, support: false, staged: false })
 
   it('holds every ungrouped clip open together: both doors', () => {
     expect(reachablePoses([clip('LeftDoorOpen', null), clip('RightDoorOpen', null)])).toEqual([['LeftDoorOpen', 'RightDoorOpen']])
@@ -501,5 +501,85 @@ describe('parts that need another clip played first', () => {
     set.press('LeftLegFold', true)
     expect(t.legs[0]!.position.x).toBeCloseTo(0)
     expect(t.body.position.y).toBeCloseTo(0)
+  })
+
+  describe('shared out between the legs (p3dStaged)', () => {
+    const staged = (): ReturnType<typeof table> => {
+      const t = table()
+      for (const leg of t.legs) leg.userData = { ...leg.userData, p3dStaged: true }
+      return t
+    }
+
+    it('marks the legs as staged', () => {
+      const d = describeClips(staged().root, staged().clips)
+      expect(d.clips.find((c) => c.name === 'LeftLegFold')).toMatchObject({ staged: true, needs: 'TableFlip' })
+      expect(d.clips.find((c) => c.name === 'TableFlip')).toMatchObject({ staged: false, support: true })
+    })
+
+    it('ignores p3dStaged on a part that needs nothing', () => {
+      const t = table()
+      t.legs[0]!.userData = { p3dClip: 'LeftLegFold', p3dStaged: true }
+      expect(describeClips(t.root, t.clips).clips.find((c) => c.name === 'LeftLegFold')!.staged).toBe(false)
+    })
+
+    it('tips the table half-way for the first leg, then folds that leg', () => {
+      const t = staged()
+      const set = setOf(t)
+      set.press('RightLegFold', false)
+      step(set, FLIP / 4)
+      expect(t.legs[1]!.position.x).toBe(0)
+      runToRest(set)
+      expect(t.body.position.y).toBeCloseTo(0.5, 5)
+      expect(t.legs[1]!.position.x).toBeCloseTo(1)
+      expect(t.legs[0]!.position.x).toBe(0)
+      expect(set.isOpen('TableFlip')).toBe(true)
+    })
+
+    it('turns it right over for the second leg, and only then folds it', () => {
+      const t = staged()
+      const set = setOf(t)
+      set.press('LeftLegFold', false)
+      runToRest(set)
+      set.press('RightLegFold', false)
+      step(set, FLIP / 4)
+      expect(t.body.position.y).toBeGreaterThan(0.55)
+      expect(t.legs[1]!.position.x).toBe(0)
+      runToRest(set)
+      expect(t.body.position.y).toBeCloseTo(1)
+      expect(t.legs[0]!.position.x).toBeCloseTo(1)
+      expect(t.legs[1]!.position.x).toBeCloseTo(1)
+    })
+
+    it('unfolds a leg first, then falls back a share, each way down', () => {
+      const t = staged()
+      const set = setOf(t)
+      set.press('LeftLegFold', false)
+      runToRest(set)
+      set.press('RightLegFold', false)
+      runToRest(set)
+      set.press('LeftLegFold', false)
+      step(set, FOLD / 2)
+      expect(t.body.position.y).toBeCloseTo(1)
+      runToRest(set)
+      expect(t.legs[0]!.position.x).toBeCloseTo(0)
+      expect(t.body.position.y).toBeCloseTo(0.5, 5)
+      set.press('RightLegFold', false)
+      runToRest(set)
+      expect(t.legs[1]!.position.x).toBeCloseTo(0)
+      expect(t.body.position.y).toBeCloseTo(0)
+      expect(set.isOpen('TableFlip')).toBe(false)
+    })
+
+    it('stops at the right share under reduced motion', () => {
+      const t = staged()
+      const set = setOf(t)
+      set.press('LeftLegFold', true)
+      expect(t.body.position.y).toBeCloseTo(0.5, 5)
+      set.press('RightLegFold', true)
+      expect(t.body.position.y).toBeCloseTo(1)
+      set.press('RightLegFold', true)
+      expect(t.body.position.y).toBeCloseTo(0.5, 5)
+      expect(t.legs[0]!.position.x).toBeCloseTo(1)
+    })
   })
 })
