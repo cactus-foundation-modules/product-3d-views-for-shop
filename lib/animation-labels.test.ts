@@ -46,6 +46,13 @@ describe('the click-to-open wording', () => {
     expect(partLabel({ name: 'LightOff', drawer: null }, 0, true)).toBe('Turn the light on')
   })
 
+  it('gives a pop-up power module lower and raise', () => {
+    expect(hoverLabel(false, 'PowerModuleDown')).toBe('Lower')
+    expect(hoverLabel(true, 'PowerModuleDown')).toBe('Raise')
+    expect(partLabel({ name: 'PowerModuleDown', drawer: null }, 0, false)).toBe('Lower the power module')
+    expect(partLabel({ name: 'PowerModuleDown', drawer: null }, 0, true)).toBe('Raise the power module')
+  })
+
   it('names marked drawers by position, top first', () => {
     const names = (count: number): string[] =>
       Array.from({ length: count }, (_, i) => partLabel({ name: `Drawer${i + 1}Open`, drawer: i + 1 }, count, false))
