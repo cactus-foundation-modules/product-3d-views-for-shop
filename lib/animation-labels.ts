@@ -38,7 +38,9 @@ const WORDING: Record<string, { open: string; close: string; hover?: { open: str
   powermoduledown: { open: 'Lower the power module', close: 'Raise the power module', hover: { open: 'Lower', close: 'Raise' } },
   // A flip-top table whose top tips up to vertical for nesting and storage, clicked on
   // the top itself: the file carries a clip called TopFlip, flat at rest, folded at its end.
-  topflip: { open: 'Fold the table top up', close: 'Fold the table top down', hover: { open: 'Fold up', close: 'Fold down' } },
+  // Worded as the owner of the first such table reads it: tipping the top to vertical is
+  // folding it DOWN, and bringing it back flat is folding it up.
+  topflip: { open: 'Fold the table top down', close: 'Fold the table top up', hover: { open: 'Fold down', close: 'Fold up' } },
 }
 
 // The pair for a clip nobody has named yet. Deliberately dull: a fallback that
