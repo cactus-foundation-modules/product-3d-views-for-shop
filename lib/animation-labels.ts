@@ -36,6 +36,9 @@ const WORDING: Record<string, { open: string; close: string; hover?: { open: str
   // A pop-up power module that stands up by default and is clicked down flush with the
   // top (3d-tools/dw-popup-click-clip.mjs on the Deskwell side writes the clip).
   powermoduledown: { open: 'Lower the power module', close: 'Raise the power module', hover: { open: 'Lower', close: 'Raise' } },
+  // A flip-top table whose top tips up to vertical for nesting and storage, clicked on
+  // the top itself (Deskwell's 3d-tools/dw-build-flip-top-table.mjs writes the clip).
+  topflip: { open: 'Fold the table top up', close: 'Fold the table top down', hover: { open: 'Fold up', close: 'Fold down' } },
 }
 
 // The pair for a clip nobody has named yet. Deliberately dull: a fallback that
