@@ -54,6 +54,13 @@ type CarriedView = {
   // company the moment Reset could restart the motion without clearing the
   // hint latch.
   spinning: boolean
+  // The model's own animation as the shopper left it: whether the single toggle
+  // was open (a cupboard's doors), or which click-to-open parts were. Re-applied
+  // instantly by the next build, so adding a monitor with the door open swaps the
+  // model with the door still open rather than shutting it on them. Only clips
+  // the new file also carries are re-opened.
+  animOpen: boolean
+  partsOpen: string[]
   // When it was captured. A carry is only honoured moments after the capture -
   // the dispose-then-rebuild of an option change - so a client-side navigation
   // to a different product minutes later opens at the opening framing, not
@@ -1117,6 +1124,8 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             ? Math.min(3, Math.max(1, open / shut))
             : 1
           controls.maxDistance = settings.maxDistance * growth
+          // After the measuring above, which puts the clip back where it found it.
+          if (carried?.animOpen) setAnimOpen(anim.press(true))
         }
 
         // Click-to-open parts.
@@ -1150,6 +1159,14 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             ? Math.min(3, Math.max(1, open / shut))
             : 1
           controls.maxDistance = settings.maxDistance * growth
+
+          // The parts the shopper had open on the model this one replaces, landed on
+          // instantly (see CarriedView.partsOpen).
+          if (carried && carried.partsOpen.length > 0) {
+            const names = new Set(partSet.clips.map((c) => c.name))
+            for (const name of carried.partsOpen) if (names.has(name) && !partSet.isOpen(name)) partSet.press(name, true)
+            setPartsOpen(Object.fromEntries(partSet.clips.map((c) => [c.name, partSet.isOpen(c.name)])))
+          }
 
           // Every clickable part's node, so a hover raycasts against a few handles
           // rather than the whole model on every mouse move. A handle hit is then
@@ -1388,6 +1405,8 @@ export function Viewer3d({ item, settings, fabric, fabricPending, captureRef }: 
             // set both to false, so a shopper holding the model as the swap
             // lands does not get it snatched into a spin.
             spinning: controls.autoRotate || idleSpin || nudgeRunning,
+            animOpen: anim?.isOpen() ?? false,
+            partsOpen: partSet ? partSet.clips.filter((c) => !c.support && partSet.isOpen(c.name)).map((c) => c.name) : [],
             at: performance.now(),
           }
           if (frame !== null) cancelAnimationFrame(frame)
